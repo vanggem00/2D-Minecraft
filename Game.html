@@ -1,0 +1,355 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8">
+  <title>2D Minecraft - All Dimensions</title>
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, user-scalable=no"/>
+  <style>
+    body { margin:0; background:#111;}
+    #gameCanvas { display:block; margin:0 auto; touch-action:none; background:#111;}
+    .ui { position:fixed; left:0; right:0; bottom:0; background:rgba(0,0,0,0.22); padding:8px; display:flex; justify-content:center; gap:10px; pointer-events:none; z-index:10;}
+    .ui button, .ui input[type="range"] { pointer-events:auto;padding:8px; border-radius:10px; border:none; font-size:21px; background:rgba(250,250,250,0.92); margin:0 2px;}
+    .inv-bar { position:fixed; left:50%; transform:translateX(-50%); bottom:60px; display:flex; gap:2px; z-index:20;}
+    .inv-slot { width:44px; height:44px; border:2px solid #444; background:#fff8; display:flex; flex-direction:column; align-items:center; justify-content:center; font-size:15px; border-radius:7px;}
+    .inv-slot.selected { border:2px solid #ff8c00;}
+    .craft-bar { position:fixed; right:10px; top:10px; background:#ffffffee; padding:12px; border-radius:8px; z-index:30; max-width:350px;}
+    .craft-item { margin-bottom:9px;}
+    .msgBox { position:fixed; left:0; right:0; top:0; text-align:center; z-index:100; padding:10px; font-size:20px; color:#fff;}
+    .chest-inventory { position:fixed; left:50%; top:50%; transform:translate(-50%,-50%); background:#eee; border:2px solid #333; border-radius:10px; padding:18px; z-index:99;}
+    .chest-inv-bar {display:flex; gap:2px;}
+    .enemy { box-shadow:0 0 16px 6px #f40; }
+    .portal { box-shadow:0 0 60px 20px #f0f; }
+    #dragonBar { position:fixed; left:50%; top:15px; transform:translateX(-50%); width:360px; height:16px; z-index:9999; background:#222; border-radius:7px;}
+    #dragonBarInner { background:#B145BA; height:16px; border-radius:7px; }
+  </style>
+</head>
+<body>
+<canvas id="gameCanvas" width="640" height="400"></canvas>
+<div class="msgBox" id="msgBox"></div>
+<div id="dragonBar" style="display:none"><div id="dragonBarInner" style="width:100%"></div></div>
+<div class="inv-bar" id="invBar"></div>
+<div class="craft-bar" id="craftBar"></div>
+<div class="ui">
+  <button onclick="setAction('move','left')">◀️</button>
+  <button onclick="setAction('jump')">🛫</button>
+  <button onclick="setAction('move','right')">▶️</button>
+  <button onclick="setAction('place')">⬜</button>
+  <button onclick="setAction('break')">💥</button>
+</div>
+<div id="chestOverlay" style="display:none"></div>
+<script>
+const TILE_SIZE = 32;
+const WORLD_W = 80, WORLD_H=24;
+const CANV_W = 640, CANV_H = 400;
+const INVENTORY_SIZE = 10;
+// ========== BLOCKS, ITEMS, MOBS ==========
+const BLOCKS = [
+  // 0-39: main
+  {name:"Air", color:"rgba(0,0,0,0)",solid:false, breakTime:0, drop:0 },
+  {name:"Grass", color:"#2ab355",solid:true, breakTime:0.7, drop:2 },
+  {name:"Dirt", color:"#936c35",solid:true, breakTime:0.5, drop:2 },
+  {name:"Stone", color:"#888",solid:true, breakTime:2, tool:"pickaxe", drop:3 },
+  {name:"GoldOre",color:"#EAD022",solid:true,breakTime:1.2,tool:"pickaxe",drop:4},
+  {name:"GoldIngot",color:"#FFD700",solid:false,breakTime:0,drop:5 },
+  {name:"Wood", color:"#c59f6d",solid:true, breakTime:0.9, drop:6 },
+  {name:"Planks", color:"#e9ca87",solid:true, breakTime:0.6, drop:7 },
+  {name:"Leaves", color:"#92eb82",solid:false,breakTime:0.2, drop:8 },
+  {name:"Sand", color:"#f5eea8",solid:true, breakTime:0.5, drop:9 },
+  {name:"Glass",color:"#c2e9edcc",solid:true, breakTime:0.2, drop:10 },
+  {name:"CraftTable", color:"#c28f34",solid:true, breakTime:1.0, drop:11 },
+  {name:"Wheat", color:"#ebdf61",solid:false,breakTime:0.2, plant:true, stage:0, growTime:20, drop:12 },
+  {name:"Water", color:"#42aaff",solid:false, breakTime:0.4, drop:13 },
+  {name:"Torch", color:"#ffec8a",solid:false,breakTime:0.1,emitsLight:true,drop:14 },
+  {name:"Chest", color:"#d3ae5c",solid:true, breakTime:1.2, drop:15 },
+  {name:"Cobble",color:"#aaa",solid:true, breakTime:0.7, tool:"pickaxe", drop:16 },
+  {name:"GlassPane",color:"#eefcffcc",solid:false,breakTime:0.09,drop:17 },
+  {name:"Stick", color:"#c2ae76", solid:false,breakTime:0.1,drop:18 },
+  {name:"Pickaxe",color:"#787868",solid:false,tool:true,breakTime:0,drop:19, isTool:true },
+  {name:"Seed", color:"#337733", solid:false, breakTime:0.1, drop:20 },
+  {name:"Bread", color:"#f4d58d", solid:false,breakTime:0,drop:21, edible:true, food:3 },
+  {name:"Sheep", color:"#FFF",solid:false,entity:true,mob:true,edible:true,drop:22},
+  {name:"Bone", color:"#e1e8e5",solid:false,breakTime:0,drop:23},
+  {name:"Skeleton",color:"#bdbdbd",solid:false,entity:true,mob:true,enemy:true,drop:23 },
+  // Nether: 24+
+  {name:"Netherrack",color:"#883040",solid:true,breakTime:0.7,drop:25 },
+  {name:"Lava",color:"#e43a00",solid:false,breakTime:0.3,damaging:true,drop:26 },
+  {name:"Glowstone",color:"#eed787",solid:true,breakTime:0.6,emitsLight:true,drop:27 },
+  {name:"SoulSand",color:"#835c47",solid:true,breakTime:0.8,drop:28 },
+  {name:"Portal",color:"#952cbe",solid:false,breakTime:0.8,portal:true,drop:29},
+  {name:"Blaze",color:"#fac800",solid:false,entity:true, mob:true,enemy:true,drop:30},
+  {name:"QuartzOre", color:"#eee9ec", solid:true, breakTime:0.6, drop:31},
+  {name:"NetherQuartz", color:"#cfc8f9", solid:false, breakTime:0, drop:32 },
+  {name:"MagmaBlock", color:"#cf2b11", solid:true, damaging:true, breakTime:0.8, drop:33 },
+  {name:"MagmaCream", color:"#fcbd37", solid:false, breakTime:0, drop:34 },
+  // End: 35+
+  {name:"EndStone", color:"#e6edb0",solid:true,breakTime:0.8,drop:35},
+  {name:"EndPortal",color:"#5c7ad7",solid:false,portal:true,breakTime:1.0,drop:36},
+  {name:"EndFrame",color:"#336",solid:true,breakTime:1.1,drop:37},
+  {name:"DragonEgg",color:"#241b2d",solid:false,breakTime:0,drop:38},
+  // Special: mobs, drops, potions
+  {name:"Ghast", color:"#fafafa", solid:false, entity:true, mob:true, enemy:true, drop:40},
+  {name:"GhastTear", color:"#c9e1fc", solid:false, breakTime:0, drop:41 },
+  {name:"Enderman",color:"#20182d",solid:false,entity:true,mob:true,enemy:true,drop:42},
+  {name:"EnderPearl",color:"#78d7e3",solid:false,breakTime:0,drop:43},
+  {name:"BlazeRod",color:"#ffd080",solid:false,breakTime:0,drop:44},
+  {name:"NetherWart",color:"#bd1972",solid:false,breakTime:0.1,breakTime:0.1,drop:45},
+  {name:"EnderDragon",color:"#b145ba",solid:false,entity:true,mob:true,enemy:true,dragon:true,drop:46},
+  {name:"EyeOfEnder",color:"#95ecf4",solid:false,breakTime:0,drop:47},
+  {name:"PotionHealing",color:"#e55",solid:false,breakTime:0,drop:48, edible:true, heal:8 },
+  {name:"PotionFireResist",color:"#fa4",solid:false,breakTime:0,drop:49, edible:true, fireResist:true },
+  {name:"GoldenApple",color:"#fff46e",solid:false,breakTime:0,drop:50, edible:true, heal:5 },
+];
+const ITEM = {};
+BLOCKS.forEach((b,i)=>ITEM[b.name.toUpperCase()]=i);
+const EMOJI = {
+  Grass:"🟩", Dirt:"🟫", Stone:"🪨", Wood:"🪵", Planks:"🛖",Leaves:"🌿", Sand:"⛱️", Glass:"🪟",
+  GoldOre:"🟨", GoldIngot:"🟡",
+  CraftTable:"🧰", Wheat:"🌾", Water:"💧", Torch:"🔥", Chest:"📦", Cobble:"⬜", GlassPane:"🪟",
+  Stick:"🥢", Pickaxe:"⛏️", Seed:"☘️", Bread:"🍞", Sheep:"🐑", Bone:"🦴", Skeleton:"💀",
+  Netherrack:'🟥', Lava:'🟧', Glowstone:'💡', SoulSand:'🟤', Portal:'🟪', Blaze:'🔥',
+  QuartzOre:'⚪', NetherQuartz:'🔮', Ghast:'👻', GhastTear:'💧', MagmaBlock:'🟠', MagmaCream:'🧈',
+  EndStone:'🐲', EndPortal:'🟦', EndFrame:'🟪', DragonEgg:'🥚',
+  Enderman:'🧿', EnderPearl:'🔵', EnderDragon:'🐉',
+  BlazeRod:'🌙', NetherWart:'👹',
+  GoldenApple:'🍏', EyeOfEnder:'👁', PotionHealing:'🧪', PotionFireResist:'🔥'
+};
+
+// ========== Dimensions/worlds ==========
+let world_overworld = [], world_nether = [], world_end = [];
+let mobList_overworld = [], mobList_nether = [], mobList_end = [];
+let fireballs_nether = [], fireballs_end = [];
+let isNether = false, isEnd=false;
+function currentWorld() { return isEnd?world_end: isNether?world_nether : world_overworld; }
+function currentMobList() { return isEnd?mobList_end: isNether?mobList_nether : mobList_overworld; }
+function currentFireballs() { return isEnd ? fireballs_end : isNether ? fireballs_nether : []; }
+
+// ======= World/structure generation =======
+function generateWorld(w, nether=false, theend=false){
+  for (let x = 0; x < WORLD_W; x++) {
+    w[x]=[];
+    for(let y=0;y<WORLD_H;y++){
+      if(theend){
+        if(y>WORLD_H-5)w[x][y]=ITEM.ENDSTONE;
+        else w[x][y]=ITEM.AIR;
+        // Portal in center chunk
+        if(x===WORLD_W/2|0 && y===WORLD_H-8)w[x][y]=ITEM.ENDPORTAL;
+        // End frame cluster in one zone
+        if((x>WORLD_W/2-2&&x<WORLD_W/2+2)&&y===WORLD_H-7)w[x][y]=ITEM.ENDFRAME;
+      }else if(nether){
+        if(y>WORLD_H-4) w[x][y]=ITEM.NETHERRACK;
+        else if(y===WORLD_H-5) w[x][y]=Math.random()<0.15?ITEM.SOULSAND:ITEM.NETHERRACK;
+        else if(y===5&&Math.random()<0.14)w[x][y]=ITEM.QUARTZORE;
+        else if(y>WORLD_H-8){
+          if(Math.random()<0.1)w[x][y]=ITEM.LAVA;
+          else if(Math.random()<0.07)w[x][y]=ITEM.MAGMA_BLOCK;
+          else if(Math.random()<0.06)w[x][y]=ITEM.GOLDORE;
+          else w[x][y]=ITEM.AIR;
+        }else if(y===2&&Math.random()<0.14)w[x][y]=ITEM.GLOWSTONE;
+        else w[x][y]=ITEM.AIR;
+        // Portal
+        if(x===4&&y===WORLD_H-8)w[x][y]=ITEM.PORTAL;
+        // Nether Fortress: line of Blaze & Nether Wart blocks
+        if(x>WORLD_W/4&&x<WORLD_W/4+6&&y===WORLD_H-9){
+          w[x][y]=ITEM.NETHERWART;
+          if(x%(WORLD_W/4|0)===0)mobList_nether.push({type:"blaze",x,y:WORLD_H-12,health:2,enemy:true,hitTimer:0,id:Math.random()});
+        }
+      }else{
+        if(y>WORLD_H-5)w[x][y]=ITEM.STONE;
+        else if(y===WORLD_H-5&&Math.random()<0.15)w[x][y]=ITEM.GOLDORE;
+        else if(y>WORLD_H-8)w[x][y]=ITEM.DIRT;
+        else if(y===WORLD_H-8)w[x][y]=ITEM.GRASS;
+        else w[x][y]=ITEM.AIR;
+        if (y===WORLD_H-9 && Math.random()<0.06) {
+          w[x][y]=ITEM.WOOD;
+          for(let h=1;h<=2;h++)if(y-h>=0)w[x][y-h]=ITEM.WOOD;
+          for(let dx of [-1,0,1]) if(x+dx>=0&&x+dx<WORLD_W&&y-3>=0) w[x+dx][y-3]=ITEM.LEAVES;
+        }
+        if (x<WORLD_W/11&&y>WORLD_H-7)w[x][y]=ITEM.WATER;
+        if (x>WORLD_W/14&&x<WORLD_W/9&&y>WORLD_H-7)w[x][y]=ITEM.SAND;
+        if(x===2 && y===WORLD_H-8)w[x][y]=ITEM.PORTAL;
+        // End Portal Frame room (for rare random structure)
+        if((x===WORLD_W-6 && y===WORLD_H-9)|| (x===WORLD_W-7&&y===WORLD_H-9)){
+          w[x][y]=ITEM.ENDFRAME;
+        }
+      }
+    }
+  }
+}
+
+// ============== PLAYER ===============
+let player = {
+  x:Math.floor(WORLD_W/2), y:WORLD_H-9,
+  dx:0, dy:0,
+  health:10, hunger:10,
+  inv:new Array(INVENTORY_SIZE).fill(0).map(_=>({id:0,count:0})),
+  select:0,
+  tool:null,
+  fireResist:0
+};
+player.inv[0]={id:ITEM.DIRT, count:12};
+player.inv[1]={id:ITEM.WOOD, count:5};
+player.inv[2]={id:ITEM.BREAD, count:1};
+
+let dragon = {health:18, max:18, x:WORLD_W/2|0, y:4, active:false};
+
+// ============== Save/Load for all worlds ==============
+function saveGame() {
+  let data={
+    ow:world_overworld, nl:world_nether, end:world_end,
+    player, mobs_ow:mobList_overworld, mobs_nl:mobList_nether, mobs_end:mobList_end,
+    fireballs_nether, fireballs_end, isNether, isEnd, dragon,
+    ts:Date.now()
+  };
+  localStorage.setItem('minecraft2d-save',JSON.stringify(data));
+  msg("Game saved!");
+}
+function loadGame() {
+  let s=localStorage.getItem('minecraft2d-save');
+  if(!s)return false;
+  let data=JSON.parse(s);
+  if(data.ow&&data.nl&&data.player&&data.end){
+    world_overworld=data.ow; world_nether=data.nl; world_end=data.end;
+    mobList_overworld=data.mobs_ow||[]; mobList_nether=data.mobs_nl||[]; mobList_end=data.mobs_end||[];
+    fireballs_nether=data.fireballs_nether||[]; fireballs_end=data.fireballs_end||[];
+    player=data.player; isNether=!!data.isNether; isEnd=!!data.isEnd;
+    dragon = data.dragon || {health:18,max:18,x:WORLD_W/2|0,y:4,active:false};
+    world = currentWorld(); mobList = currentMobList();
+    msg("Game loaded.");
+  }
+  redrawInv(); draw(); return true;
+}
+
+// ================ CRAFTING / RECIPES (expanded) ================
+const CRAFT = [
+  { name:"Planks(4)", input:{ [ITEM.WOOD]:1 }, output:{ id:ITEM.PLANKS, count:4 } },
+  { name:"Stick(4)", input:{ [ITEM.PLANKS]:2 }, output:{ id:ITEM.STICK, count:4 } },
+  { name:"CraftTable", input:{ [ITEM.PLANKS]:4 }, output:{ id:ITEM.CRAFTTABLE, count:1 } },
+  { name:"Torch(4)", input:{ [ITEM.STICK]:1, [ITEM.GLOWSTONE]:1 }, output:{ id:ITEM.TORCH, count:4 } },
+  { name:"Glass", input:{ [ITEM.SAND]:2 }, output:{ id:ITEM.GLASS, count:2 } },
+  { name:"Chest", input:{ [ITEM.PLANKS]:8 }, output:{ id:ITEM.CHEST, count:1 }},
+  { name:"GlassPane(4)", input:{ [ITEM.GLASS]:2 }, output:{ id:ITEM.GLASSPANE, count:4 } },
+  { name:"Bread", input:{ [ITEM.WHEAT]:2 }, output:{ id:ITEM.BREAD, count:1 } },
+  { name:"Pickaxe", input:{ [ITEM.STICK]:2, [ITEM.COBBLE]:3 }, output:{ id:ITEM.PICKAXE, count:1 }},
+  { name:"Seed", input:{ [ITEM.WHEAT]:1 }, output:{ id:ITEM.SEED, count:1 } },
+  { name:"Portal", input:{ [ITEM.COBBLE]:8,[ITEM.GLOWSTONE]:1 }, output:{ id:ITEM.PORTAL, count:1 } },
+  { name:"MagmaCream", input:{ [ITEM.MAGMA_BLOCK]:1 }, output:{ id:ITEM.MAGMA_CREAM, count:1 }},
+  { name:"Quartz", input:{ [ITEM.QUARTZORE]:1 }, output:{ id:ITEM.NETHERQUARTZ, count:2 } },
+  { name:"GoldIngot", input:{ [ITEM.GOLDORE]:2 }, output:{id:ITEM.GOLDINGOT,count:1}},
+  { name:"Golden Apple", input:{[ITEM.APPLE]:1,[ITEM.GOLDINGOT]:4},output:{id:ITEM.GOLDENAPPLE,count:1}}, // you can pick up apples from tree blocks if desired
+  { name:"BlazeRod", input:{[ITEM.BLAZE]:1}, output: {id:ITEM.BLAZEROD, count:1}},
+  { name:"Eye of Ender", input:{[ITEM.ENDERPEARL]:1,[ITEM.BLAZEROD]:1}, output:{id:ITEM.EYEOFENDER,count:1}},
+  { name:"EndFrame", input:{[ITEM.COBBLE]:4,[ITEM.EYEOFENDER]:1 }, output:{id:ITEM.ENDFRAME,count:1}},
+  { name:"PotionHealing",input:{[ITEM.NETHERWART]:1,[ITEM.GHASTTEAR]:1},output:{id:ITEM.POTIONHEALING,count:1}},
+  { name:"PotionFireResist",input:{[ITEM.NETHERWART]:1,[ITEM.MAGMA_CREAM]:1},output:{id:ITEM.POTIONFIRERESIST,count:1}},
+];
+
+// ============ PORTALS & DIMENSION SWITCH ===========
+let world=null,mobList=null;
+function switchDimension(dim){
+  if(dim=="nether"){ isNether=true; isEnd=false; }
+  else if(dim=="end"){ isNether=false; isEnd=true; }
+  else { isNether=false; isEnd=false; }
+  world = currentWorld(); mobList = currentMobList();
+  msg(isEnd?"Travelled to THE END!":isNether?"To the Nether!":"Returned to Overworld!",2100);
+  for(let y=WORLD_H-9;y>=0;y--) if(!isSolid(player.x,y)){player.y=y;break;}
+  if(isEnd&&!dragon.active){dragon.active=true;dragon.health=dragon.max;dragon.x=WORLD_W/2|0;dragon.y=4; mobList_end.push({...dragon,type:"dragon",enemy:true,dragon:true,id:1});}
+  draw();
+}
+
+// ===== Mob/Projectile spawning/support ====
+function spawnSheep(){let x=Math.floor(Math.random()*(WORLD_W-2))+1;
+  if(currentWorld()[x][WORLD_H-9]===ITEM.GRASS) mobList.push({type:"sheep",x,y:WORLD_H-10,health:2,enemy:false,id:Math.random()});
+}
+function spawnSkeleton() {
+  let x = Math.floor(Math.random()*(WORLD_W-2))+1, tries=0;
+  while (currentWorld()[x][WORLD_H-9]!==ITEM.GRASS && tries<10) { x = Math.floor(Math.random()*(WORLD_W-2))+1; tries++;}
+  currentMobList().push({type:"skeleton",x,y:WORLD_H-10,health:3,enemy:true,hitTimer:0,id:Math.random()});
+}
+function spawnBlaze() {
+  let x = Math.floor(Math.random()*(WORLD_W-5))+2, tries=0;
+  while (currentWorld()[x][WORLD_H-8]!==ITEM.AIR && tries<10) { x = Math.floor(Math.random()*(WORLD_W-5))+2; tries++;}
+  currentMobList().push({type:"blaze",x,y:WORLD_H-10,health:2,enemy:true,hitTimer:0,id:Math.random()});
+}
+function spawnGhast() {
+  let x = Math.floor(Math.random()*(WORLD_W-6))+3, tries=0;
+  while (currentWorld()[x][5]!==ITEM.AIR && tries<8) { x = Math.floor(Math.random()*(WORLD_W-6))+3; tries++;}
+  currentMobList().push({type:"ghast",x,y:6,health:3,enemy:true,hitTimer:0,fireCD:0,id:Math.random()});
+}
+function spawnEnderman(zone="ow"){
+  let w = zone==="end"? mobList_end : mobList_overworld;
+  let y = zone==="end"? 6:WORLD_H-10, x=Math.floor(Math.random()*WORLD_W/2)+WORLD_W/4, tries=0;
+  w.push({type:"enderman",x,y,health:4,enemy:true,hitTimer:0,id:Math.random()});
+}
+// Ender Dragon appears on entering End
+function tickFireballs(){
+  let fbs = isEnd?fireballs_end:fireballs_nether;
+  for(let f of fbs){
+    f.x += f.dx; f.y += f.dy;
+    if(Math.abs(f.x-player.x)<0.65&&Math.abs(f.y-player.y)<0.65){player.health -= 2;msg("🔥 Fireball hit you!");f.remove=true; continue;}
+    if(currentWorld()[Math.round(f.x)]?.[Math.round(f.y)]!==ITEM.AIR){ if(Math.abs(Math.round(f.x)-player.x)<=1&&Math.abs(Math.round(f.y)-player.y)<=1){player.health -= 0.6;msg("💥 Near explosion!");} f.remove=true;}
+  }
+  for(let zone of [fireballs_nether,fireballs_end]){ if(zone!==fbs)for(let f of zone)f.remove=true;}
+  fireballs_nether = fireballs_nether.filter(f=>!f.remove);
+  fireballs_end = fireballs_end.filter(f=>!f.remove);
+}
+
+function tickMobs(){
+  for(let mob of currentMobList()){
+    if(mob.enemy){
+      if(isNether && mob.type==="blaze"){
+        if(Math.random()<0.5){
+          let dx=Math.sign(player.x-mob.x);
+          if(currentWorld()[mob.x+dx]?.[mob.y]===ITEM.AIR){ mob.x+=dx; }
+          if(Math.random()<0.4&&!isSolid(mob.x,mob.y-1)) mob.y--;
+        }
+        if(!isSolid(mob.x,mob.y+1)) mob.y++;
+        if(Math.abs(mob.x-player.x)<=1&&Math.abs(mob.y-player.y)<=1){
+          if(mob.hitTimer<=0){player.health-=0.4; mob.hitTimer=18;msg("🔥 Blaze scorches you!");}
+        } if(mob.hitTimer>0) mob.hitTimer--;
+      } else if(isNether && mob.type==="ghast"){
+        if(Math.random()<0.22){
+          let dx = Math.sign(player.x-mob.x)*(Math.random()<0.7?1:0),dy=(Math.random()<0.6?0:(Math.random()<0.5?-1:1));
+          if(currentWorld()[mob.x+dx]?.[mob.y+dy]===ITEM.AIR){
+            mob.x=Math.max(2,Math.min(WORLD_W-3,mob.x+dx));
+            mob.y=Math.max(2,Math.min(WORLD_H-4,mob.y+dy));
+          }
+        }
+        if(mob.fireCD==null)mob.fireCD=0;
+        mob.fireCD--;
+        if(mob.fireCD<1&&Math.abs(player.x-mob.x)<19&&Math.abs(player.y-mob.y)<12&&Math.random()<0.7){
+          let len=Math.sqrt((player.x-mob.x)**2+(player.y-mob.y)**2)||1;
+          let dx=(player.x-mob.x)/len/3,dy=(player.y-mob.y)/len/5;
+          fireballs_nether.push({x:mob.x+0.5,y:mob.y+0.5,dx,dy});
+          mob.fireCD=24+Math.random()*25|0;
+          msg("👻 Ghast fires!");
+        }
+      } else if(isEnd && mob.type==="dragon" && dragon.active){
+        // EnderDragon flies; can fire at player or move
+        if(Math.random()<0.2){
+          let dx = Math.sign(player.x-mob.x)*(Math.random()<0.64?1:0);
+          let dy = Math.random()<0.55?0:(Math.random()<0.54?-1:1);
+          if(currentWorld()[mob.x+dx]?.[mob.y+dy]===ITEM.AIR){
+            mob.x=Math.max(2,Math.min(WORLD_W-3,mob.x+dx));
+            mob.y=Math.max(0,Math.min(WORLD_H-11,mob.y+dy));
+            dragon.x=mob.x;dragon.y=mob.y;
+          }
+        }
+        if(Math.floor(Math.random()*27)===0){
+          let len=Math.sqrt((player.x-mob.x)**2+(player.y-mob.y)**2)||1;
+          let dx=(player.x-mob.x)/len/3,dy=(player.y-mob.y)/len/5;
+          fireballs_end.push({x:mob.x+0.5,y:mob.y+0.5,dx,dy});
+        }
+        if(Math.abs(mob.x-player.x)<=2&&Math.abs(mob.y-player.y)<=1){
+          player.health-=0.7;msg("🐉 The Dragon hits you!");
+        }
+        // Update dragon bar
+        document.getElementById("dragonBar").style.display="block";
+        document.getElementById("dragonBarInner").style.width=`${100*dragon.health/dragon.max|0}%`;
+        if(dragon.health<=0){
+          document.getElementById("dragonBar").style.display="none";
+          // Drop egg in the End Portal
+          for(let x=0;x<WORLD_W;x++)for(let y=0;y<WORLD_H;y++)if(world_end[x][y]===ITEM.ENDPORTAL)world_end[x][y]=ITEM.DRAGONEGG;
+          msg("🏆 YOU WIN! The Ender Dragon is slain!",7000); dragon.active=false; isEnd=false; switchDimension("overworld");
+        }
+      } else if(mob.type==="enderman"){
+        // Endermen: t
